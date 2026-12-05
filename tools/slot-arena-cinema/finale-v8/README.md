@@ -1,0 +1,4 @@
+# Film 008 · Slot Arena
+Film de 38 s à 24 i/s. Tous les plans sont précalculés, la musique et la voix sont mixées dans une seule piste AAC. Le moteur de rendu GLSL dessine les plans spatiaux et le trophée en perspective. Une deuxième passe ajoute les animations de télémétrie, le portrait parlant et les légendes. Le nom de la slot, le score et le gagnant du tournoi sont ajoutés par la page après la révélation. Les voix et portraits proviennent des sources talking-v6 et roast-v5.
+
+Depuis la racine du dépôt : créer .v8/ ; exécuter plate.py, score.py puis mix.py alex et mix.py marc (tous dans ce dossier). Dépendances : Python, ModernGL + glcontext/EGL (Mesa), Pillow, NumPy, SciPy, libfluidsynth, TimGM6mb, URW Base35 et FFmpeg avec H.264/AAC. La partition originale, le son des moteurs et les bruitages sont générés par score.py. Aucune API externe, dépense ou synthèse à la lecture.
