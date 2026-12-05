@@ -1,0 +1,4 @@
+# La Nuit du Sept d’or
+Deux films de 34 secondes, montés pour la finale de Slot Arena. Décors Art déco créés pour le film, partition originale pour cordes, cors, trompettes, harpe et timbales, flashs de photographes, applaudissements et feux d’artifice synthétisés. La voix et les portraits viennent des éditions talking-v6 et roast-v5. Le plan du lauréat, sa synchronisation labiale et les sous-titres du palmarès sont distincts pour chaque joueur.
+
+Depuis la racine du dépôt, exécuter python tools/slot-arena-cinema/sept-or-v7/score.py puis python tools/slot-arena-cinema/sept-or-v7/film.py alex et de même avec marc. Dépendances : Pillow, NumPy, SciPy, libfluidsynth, TimGM6mb.sf2, fontes URW Base 35 et FFmpeg/libx264. Les vidéos et affiches sont enregistrées dans public_html/tournoi-slots/assets. Aucun service externe ni générateur audio n’est appelé lors de la lecture.
