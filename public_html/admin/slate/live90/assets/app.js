@@ -236,7 +236,7 @@ async function exportAnalysis(){
   const dates=programmeSummary(x.matches);
   if(x.programme?.past_date_matches&&!window.confirm('Programme contenant '+x.programme.past_date_matches+' rencontres de jours précédents : '+dates+'. Exporter quand même ?'))throw Error('Export annulé : importe le programme souhaité.');
   download('StratEdge-a-analyser-V4.json',x);
-  const message=`Téléchargement lancé : ${x.matches.length} matchs dans StratEdge-a-analyser-V4.json. Dates : ${dates}. À joindre à ta conversation avec le prompt analyste V4.`;
+  const message=`Téléchargement lancé : ${x.matches.length} matchs dans StratEdge-a-analyser-V4.json. Dates : ${dates}. À joindre à ta conversation avec le prompt analyste V5.1.`;
   result.textContent=message;notice(message);
  }catch(e){result.textContent=e.message;notice(e.message)}
  finally{buttons.forEach(b=>b.disabled=false)}
