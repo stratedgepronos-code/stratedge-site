@@ -45,8 +45,4 @@ jobs:
             client=(sshpass -e ssh)
           fi
           trap 'rm -f "$RUNNER_TEMP/live90-incident-key" "${cfg[0]}"' EXIT
-          if [[ -f ops/analyste-v51/prompt.cms.b64 ]]; then
-            { cat ops/analyste-v51/install.sh; printf "\nbase64 -d <<'ARCHIVE' > \"\$stage/packet.der\"\n"; cat ops/analyste-v51/prompt.cms.b64; printf '\nARCHIVE\ninstall_prompt\n'; } | "${client[@]}" "${opt[@]}" alex@31.97.196.145 'sudo -n bash -s'
-          else
-            "${client[@]}" "${opt[@]}" alex@31.97.196.145 'sudo -n bash -s' < ops/analyste-v51/certificate.sh
-          fi
+          "${client[@]}" "${opt[@]}" alex@31.97.196.145 'sudo -n -u www-data bash -s' < ops/analyste-v51/verify.sh
