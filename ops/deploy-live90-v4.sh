@@ -12,6 +12,9 @@ import pathlib,sys
 p=pathlib.Path(sys.argv[1]);compile(p.read_text(),str(p),'exec')
 PY
 done
+# The complete analyst prompt stays outside the repository and web root.
+python3 "$repo_root/ops/live90-prompt-v6.py"
+sudo -u www-data test -r /var/lib/stratedge/prompts/StratEdge_Prompt_Analyste_V6.md
 # Tous les fichiers source requis par PHP restent lisibles après un checkout.
 find "$repo_root/live90/server" "$repo_root/public_html/admin/slate/live90" "$repo_root/public_html/api/live90" -type d -exec chmod a+rx {} +
 find "$repo_root/live90/server" "$repo_root/public_html/admin/slate/live90" "$repo_root/public_html/api/live90" -type f \( -name '*.php' -o -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.py' \) -exec chmod a+r {} +

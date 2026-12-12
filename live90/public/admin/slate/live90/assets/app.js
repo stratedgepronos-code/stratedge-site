@@ -184,7 +184,24 @@ function importCoverageText(x){
  if(c.missing_profile)parts.push(`${c.missing_profile} sans profil CSV correspondant`);
  if(c.missing_context)parts.push(`${c.missing_context} sans contexte analyste correspondant`);
  if(c.unusable_prematch)parts.push(`${c.unusable_prematch} dossiers présents mais tardifs ou trop anciens pour les signaux`);
- return '\n'+parts.join(' · ');
+ const rows=(c.checks||[]).filter(r=>!r.started);
+ if(!rows.length)return '\n'+parts.join(' · ');
+ const out=['\n'+parts.join(' · '),'Avant le coup d’envoi · '+rows.length+' matchs avec les deux fichiers associés'];
+ for(const [period,label] of [['HT','1re période'],['2H','2e période']]){
+  const states=rows.flatMap(r=>Object.values(r.goals[period]));
+  const count=k=>states.filter(s=>s===k).length;
+  out.push('Buts '+label+' · '+count('ready')+'/'+states.length+' équipes au double seuil · '+count('below')+' sous le seuil · '+count('missing')+' à compléter');
+ }
+ const cards=rows.filter(r=>r.cards_selected),n=cards.length;
+ out.push('Cartons · '+n+' matchs sélectionnés · '+(rows.length-n)+' hors sélection');
+ if(n){
+  const count=fn=>cards.filter(fn).length;
+  out.push('Séries de jaunes : domicile '+count(r=>r.cards.h.yellow_series)+'/'+n+' · extérieur '+count(r=>r.cards.a.yellow_series)+'/'+n+' · arbitre complet '+count(r=>r.referee_ready)+'/'+n);
+  out.push('Références cartons utilisables : '+count(r=>r.cards.h.ready)+' domicile · '+count(r=>r.cards.a.ready)+' extérieur. Le direct reste à confirmer.');
+ }
+ const issues=rows.filter(r=>r.issues.length);
+ if(issues.length)out.push('À vérifier avant le match :',...issues.map(r=>r.match+' : '+r.issues.join(' ; ')));
+ return out.join('\n');
 }
 function programmeSummary(matches){
  const dates={};for(const m of matches||[]){const t=new Date(m.kickoff);if(!Number.isNaN(t.getTime())){const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(t);dates[d]=(dates[d]||0)+1}}
@@ -204,7 +221,7 @@ $('#scenario-file').onchange=e=>{analystFiles=[...(e.target.files||[])];$('#anal
 // The input file may be pretty-printed. Limit the UTF-8 request sent to PHP,
 // including its envelope, rather than rejecting harmless formatting on disk.
 function analystImportPayload(bundle,name){
- if(bundle?.schema!=='stratedge.context.v4')throw Error('Ce dossier utilise un ancien format. Télécharge le nouveau prompt V4 et demande un fichier stratedge.context.v4.');
+ if(bundle?.schema!=='stratedge.context.v4')throw Error('Ce dossier utilise un ancien format. Télécharge le nouveau prompt V6 et demande un fichier stratedge.context.v4.');
  const payload={action:'analyst',bundle};
  const bytes=new TextEncoder().encode(JSON.stringify(payload)).byteLength;
  if(bytes>2097152)throw Error('Dossier trop volumineux après préparation : '+name+' — '+bytes+' octets envoyés, limite 2097152 octets. Aucune donnée importée pour ce fichier.');
@@ -213,7 +230,7 @@ function analystImportPayload(bundle,name){
 $('#analyst-save').onclick=async()=>{
  const b=$('#analyst-save');b.disabled=true;const done=[];
  try{
-  if(!analystFiles.length)throw Error('Choisis le fichier JSON fourni par la conversation V4.');
+  if(!analystFiles.length)throw Error('Choisis le fichier JSON fourni par la conversation V6.');
   for(const f of analystFiles){
    if(f.size>10000000)throw Error('Fichier JSON : '+f.size+' octets ; limite de lecture 10000000 octets : '+f.name);
    let bundle;try{bundle=JSON.parse(await f.text())}catch{throw Error('JSON illisible : '+f.name)}
@@ -236,7 +253,7 @@ async function exportAnalysis(){
   const dates=programmeSummary(x.matches);
   if(x.programme?.past_date_matches&&!window.confirm('Programme contenant '+x.programme.past_date_matches+' rencontres de jours précédents : '+dates+'. Exporter quand même ?'))throw Error('Export annulé : importe le programme souhaité.');
   download('StratEdge-a-analyser-V4.json',x);
-  const message=`Téléchargement lancé : ${x.matches.length} matchs dans StratEdge-a-analyser-V4.json. Dates : ${dates}. À joindre à ta conversation avec le prompt analyste V5.1.`;
+  const message=`Téléchargement lancé : ${x.matches.length} matchs dans StratEdge-a-analyser-V4.json. Dates : ${dates}. À joindre à ta conversation avec le prompt analyste V6.`;
   result.textContent=message;notice(message);
  }catch(e){result.textContent=e.message;notice(e.message)}
  finally{buttons.forEach(b=>b.disabled=false)}

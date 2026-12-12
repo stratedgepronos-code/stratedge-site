@@ -467,10 +467,63 @@ def import_bundle(c, kind, bundle, now=None):
             else: c.execute('INSERT OR REPLACE INTO v4_profiles VALUES(?,?,?)',(fk,iso(now),enc(m)))
     return {'ok':True,'imported':len(matches)-kept,'preserved':kept,'late':sum(date(m['kickoff'])<=now for _,m in prepared),'programme':programme_dates(matches,now),'coverage':import_coverage(c,matches,now)}
 
+def card_scope_selected(c,r,p=None,ctx=None):
+    """The configured selection only; do not infer a competition from a live quote."""
+    selected=setting(c,'card_leagues',[])
+    canonical=selected_card_competition(r,p,ctx)
+    league=r.get('league') or (ctx or {}).get('league')
+    return bool((canonical and canonical in selected) or
+                (league and norm(league) in {norm(v) for v in selected if v not in CARD_COMPETITIONS}))
+
+
+def analyst_coverage(c,fixture,p,ctx,now):
+    """Check the saved inputs only. No live condition, price or backdating."""
+    r=dict(fixture)
+    selected=card_scope_selected(c,r,p,ctx)
+    result={'match':r['home']+' – '+r['away'],'cards_selected':selected,
+            'started':date(r['kickoff'])<=now,'issues':[],'goals':{},'cards':{}}
+    pre=p.get('prematch') or {}
+    teams=ctx['teams']
+    def positive(v):return num(v) and v>0
+    def missing(reason):
+        if reason not in result['issues']:result['issues'].append(reason)
+    for side,other in (('h','a'),('a','h')):
+        name=r['home' if side=='h' else 'away']
+        fields=('n_h','n_a','gf_'+side,'ga_'+other,'shots_'+side,'sot_'+side)
+        gaps=[field for field in fields if not positive(pre.get(field))]
+        if gaps:missing('Packball incomplet ou nul : '+', '.join(gaps))
+        for key_period,period,minute in [('HT','first_half',20),('2H','second_half',60)]:
+            evidence=context_evidence(ctx,side,'goals',minute,period)
+            ready={ref['team'] for ref in evidence.get('halves',[]) if ref['comparison_ready']}
+            if side not in ready:missing(name+' : buts marqués '+key_period)
+            if other not in ready:missing(r['away' if side=='h' else 'home']+' : buts encaissés '+key_period)
+            status='missing' if gaps or len(ready)!=2 else 'ready' if evidence['support']=='concordant' else 'below'
+            result['goals'].setdefault(key_period,{})[side]=status
+    if selected:
+        ref=ctx.get('referee') or {};rs=ref.get('stats') or {}
+        if ref.get('appointment')!='confirmed':missing('arbitre non confirmé')
+        if not all(positive(rs.get(k)) for k in ('matches','yellow_per_match','fouls_per_match')):
+            missing('arbitre : effectif, jaunes ou fautes manquants ou nuls')
+        result['referee_ready']=not any(v.startswith('arbitre') for v in result['issues'])
+        for side,scope in [('h','home'),('a','away')]:
+            ref=(teams[side].get('card_references') or {}).get(scope) or {}
+            documented=ref.get('unit')=='yellow_cards' and positive(ref.get('matches')) and num(ref.get('for_per_match'))
+            fouls=positive(ref.get('fouls_for_per_match'))
+            if not documented:missing(r[scope]+' : jaunes '+('à domicile' if side=='h' else 'à l’extérieur'))
+            else:
+                if not positive(ref.get('for_per_match')):missing(r[scope]+' : zéro jaune mesuré (côté non admissible)')
+                if not fouls:missing(r[scope]+' : fautes commises manquantes ou nulles')
+            result['cards'][side]={'yellow_series':documented,'positive':documented and positive(ref.get('for_per_match')),'fouls':fouls}
+        pair=result['referee_ready'] and all(v['yellow_series'] for v in result['cards'].values())
+        for v in result['cards'].values():v['ready']=pair and v['positive'] and v['fouls']
+    return result
+
+
 def import_coverage(c,matches,now):
     """Report stored associations without activating fixtures or changing import dates."""
     active=active_fixtures(c)
     counts=dict(total=len(matches),active=0,outside_program=0,missing_profile=0,missing_context=0,unusable_prematch=0,ready=0)
+    counts['checks']=[]
     for m in matches:
         f=c.execute('SELECT * FROM v4_fixtures WHERE fixture=?',(key(m),)).fetchone()
         p,ctx=inputs(c,f,now)
@@ -480,6 +533,8 @@ def import_coverage(c,matches,now):
         usable=bool(p and p.get('usable') and ctx and ctx.get('usable'))
         counts['unusable_prematch']+=int(bool(p and ctx) and not usable)
         counts['ready']+=int(enabled and usable)
+        if enabled and usable:
+            counts['checks'].append(analyst_coverage(c,f,p,ctx,now))
     return counts
 
 def programme_state(c):
@@ -1315,8 +1370,9 @@ def export_analysis(c,now):
         m.update(prematch=p.get('prematch',{}) if p else {},packball=p.get('packball') if p else None,
                  state=p.get('state') if p else None,data_issues=p.get('issues',[]) if p else [],
                  prematch_imported_at=p.get('imported_at') if p else None,prematch_usable=p.get('usable',False) if p else False)
+        m['cards_selected']=card_scope_selected(c,m,p)
         matches.append(m)
-    return {'schema':'stratedge.research.v4','exported_at':iso(now),'timezone':'Europe/Paris','programme':programme_dates(matches,now),'matches':matches,'learning_memory':learning_memory(c),'instructions':'Lire également learning_memory.prompt_addendum : priorités de recherche issues des alertes passées, sans modification des seuils ni du schéma. Tous les matchs doivent figurer dans le résultat stratedge.context.v4 avec watch:true. Aucun scénario éliminatoire. Utiliser PROMPT_ANALYSTE_V4.md révision 25/10/2026 : arbitre confirmé avec jaunes et fautes moyens, card_references global/home/away/h2h avec fouls_for_per_match (même échantillon), et goal_halves par localisation (home/away), avec full_time, first_half et second_half documentés. Les alertes buts suivent HT en première période et un but supplémentaire avant FT en deuxième période : références first_half/second_half respectivement. La concordance de la mi-temps attaque/défense adverse exige au moins 0,8 but marqué ET 0,8 encaissé par mi-temps, dans les bonnes localisations. Ce seuil est expérimental, pas une probabilité. Conserver tous les matchs watch:true et les moyennes réelles, même sous le seuil. Le momentum live reste requis : au moins 3 tirs dont 1 cadré OU au moins 2 cadrés sur 10 min ; dans les deux cas 1 tir sur 5 min, rythme tirs/cadrés supérieur au repère historique, deux relevés distincts. Ne jamais remplacer ces fenêtres récentes par les compteurs cumulés de la mi-temps. Les tranches historiques de 15 minutes ne sont plus utilisées pour déclencher ni bloquer une alerte. Le champ intervals reste accepté pour compatibilité mais peut être absent/null ; ne pas rechercher ni reconstruire des tranches pour ce moteur. Référence de mi-temps manquante = null et alerte concernée bloquée, match toujours conservé. Les notes seules ne déclenchent pas le moteur. Conserver le schéma context.v4 et tous les matchs. Aucun créneau historique de 10 minutes requis. Historiques : dix derniers matchs officiels par localisation, championnat et coupes inclus, saison précédente si nécessaire ; ne pas limiter une rencontre UEFA aux matchs UEFA de la saison. Une référence domestique documentée est acceptée, avec compétition, dates et limites dans sample_label/notes ; jaunes et fautes portent sur les mêmes rencontres. Dix matchs est un objectif de collecte, pas un seuil bloquant : utiliser les vrais effectifs positifs disponibles, même inférieurs à dix, avec mention échantillon limité. Vérifier séparément les effectifs Packball n_h/n_a sans les gonfler ; les données absentes restent bloquantes. Références manquantes : null, jamais inventées. Concordance avant-match/live obligatoire pour notifier. Cartons : voie rapide de 3 fautes sur 5 min ou voie habituelle 3/10 min dont 1/5 min, pression subie et références requises. Documenter la météo pour le lieu et l’heure du match dans les flags weather sourcés : prévision avant-match, jamais observation live ni bonus automatique. Ne pas inventer de type de faute ou de joueur à partir des compteurs collectifs. Corners retirés.'}
+    return {'schema':'stratedge.research.v4','analyst_prompt':'V6','card_leagues':setting(c,'card_leagues',[]),'exported_at':iso(now),'timezone':'Europe/Paris','programme':programme_dates(matches,now),'matches':matches,'learning_memory':learning_memory(c),'instructions':'Lire également learning_memory.prompt_addendum : priorités de recherche issues des alertes passées, sans modification des seuils ni du schéma. Tous les matchs doivent figurer dans le résultat stratedge.context.v4 avec watch:true. Aucun scénario éliminatoire. Utiliser StratEdge_Prompt_Analyste_V6.md (12/12/2026). Priorité aux paires dans les lieux du jour. Vérifier en seconde passe les visiteurs, la désignation et les statistiques arbitrales manquantes avant les enrichissements. cards_selected indique la sélection des compétitions à la date de cet export ; ne recopier ni ce champ ni les métadonnées de version dans context.v4. Cartons par période et buts conditionnés au score : uniquement dans les notes vérifiées ; observation HT séparée des alertes cartons FT. Références : arbitre confirmé avec jaunes et fautes moyens, card_references global/home/away/h2h avec fouls_for_per_match (même échantillon), et goal_halves par localisation (home/away), avec full_time, first_half et second_half documentés. Les alertes buts suivent HT en première période et un but supplémentaire avant FT en deuxième période : références first_half/second_half respectivement. La concordance de la mi-temps attaque/défense adverse exige au moins 0,8 but marqué ET 0,8 encaissé par mi-temps, dans les bonnes localisations. Ce seuil est expérimental, pas une probabilité. Conserver tous les matchs watch:true et les moyennes réelles, même sous le seuil. Le momentum live reste requis : au moins 3 tirs dont 1 cadré OU au moins 2 cadrés sur 10 min ; dans les deux cas 1 tir sur 5 min, rythme tirs/cadrés supérieur au repère historique, deux relevés distincts. Ne jamais remplacer ces fenêtres récentes par les compteurs cumulés de la mi-temps. Les tranches historiques de 15 minutes ne sont plus utilisées pour déclencher ni bloquer une alerte. Le champ intervals reste accepté pour compatibilité mais peut être absent/null ; ne pas rechercher ni reconstruire des tranches pour ce moteur. Référence de mi-temps manquante = null et alerte concernée bloquée, match toujours conservé. Les notes seules ne déclenchent pas le moteur. Conserver le schéma context.v4 et tous les matchs. Aucun créneau historique de 10 minutes requis. Historiques : dix derniers matchs officiels par localisation, championnat et coupes inclus, saison précédente si nécessaire ; ne pas limiter une rencontre UEFA aux matchs UEFA de la saison. Une référence domestique documentée est acceptée, avec compétition, dates et limites dans sample_label/notes ; jaunes et fautes portent sur les mêmes rencontres. Dix matchs est un objectif de collecte, pas un seuil bloquant : utiliser les vrais effectifs positifs disponibles, même inférieurs à dix, avec mention échantillon limité. Vérifier séparément les effectifs Packball n_h/n_a sans les gonfler ; les données absentes restent bloquantes. Références manquantes : null, jamais inventées. Concordance avant-match/live obligatoire pour notifier. Cartons : voie rapide de 3 fautes sur 5 min ou voie habituelle 3/10 min dont 1/5 min, pression subie et références requises. Documenter la météo pour le lieu et l’heure du match dans les flags weather sourcés : prévision avant-match, jamais observation live ni bonus automatique. Ne pas inventer de type de faute ou de joueur à partir des compteurs collectifs. Corners retirés.'}
 
 def dispatch(c,x,now):
     action=x.get('action','board')
@@ -1409,6 +1465,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS v5_observation_sample ON v5_observations(match
 CREATE TABLE IF NOT EXISTS v5_radar_notifications(id INTEGER PRIMARY KEY,event_key TEXT UNIQUE,match_id TEXT,team TEXT,market TEXT,counter REAL,created_at TEXT,sample_id INTEGER,data TEXT,delivery TEXT,delivery_error TEXT,telegram_id INTEGER,attempted_at TEXT);
 CREATE INDEX IF NOT EXISTS v5_radar_lookup ON v5_radar_notifications(match_id,team,market,id);
 CREATE INDEX IF NOT EXISTS v5_radar_delivery ON v5_radar_notifications(delivery,id);
+CREATE TABLE IF NOT EXISTS v6_card_ht_study(radar_id INTEGER PRIMARY KEY,outcome TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS v5_radar_results(radar_id INTEGER PRIMARY KEY,outcome TEXT NOT NULL DEFAULT 'pending',updated_at TEXT,sample_id INTEGER,data TEXT);
 CREATE TABLE IF NOT EXISTS v5_radar_result_events(id INTEGER PRIMARY KEY,radar_id INTEGER,previous TEXT,outcome TEXT,created_at TEXT,sample_id INTEGER,data TEXT,message TEXT,delivery TEXT,delivery_error TEXT,telegram_id INTEGER,attempted_at TEXT);
 CREATE INDEX IF NOT EXISTS v5_radar_result_event_lookup ON v5_radar_result_events(radar_id,id);
@@ -1551,7 +1608,7 @@ def prematch_live_coherence(r,p,ctx,team,market,metrics,evidence):
         gf=pre.get('gf_'+team);ga=pre.get('ga_'+other);shots=pre.get('shots_'+team);sot=pre.get('sot_'+team)
         if not all(num(v) and v>0 for v in (gf,ga,shots,sot)):missing.append('Buts marqués, encaissés, tirs ou cadrés historiques incomplets.')
         else:
-            lines.append(own_name+' : '+desk_number(gf)+' buts marqués/m ; '+opp_name+' : '+desk_number(ga)+' encaissés/m.')
+            lines.append('Contexte FT · '+own_name+' : '+desk_number(gf)+' buts marqués/m ; '+opp_name+' : '+desk_number(ga)+' encaissés/m.')
             window=metrics.get('comparison_window',10);divisor=90/window
             sk='shots'+str(window);tk='sot'+str(window)
             if not all(num(metrics.get(k)) for k in (sk,tk)):missing.append('Tirs et cadrés live sur '+str(window)+' min requis.')
@@ -2036,7 +2093,7 @@ CARD_COMPETITIONS={
 UEFA_CARD_COMPETITIONS=('UEFA · Champions League','UEFA · Europa League')
 
 def selected_card_competition(r,p=None,ctx=None):
-    p=p or {};pb=p.get('packball') or {};raw=pb.get('export_a')
+    p=p or {};pb=p.get('packball');raw=pb.get('export_a') if isinstance(pb,dict) else None
     country=p.get('country') or r.get('country')
     if not country and isinstance(raw,list) and raw:country=raw[0]
     league=p.get('league') or r.get('league') or (ctx or {}).get('league')
@@ -2096,13 +2153,7 @@ def repair_empty_card_selection(c):
             c.execute('INSERT OR REPLACE INTO v4_settings VALUES(?,?)',('card_empty_repair_20261021','true'))
 
 def card_market_allowed(c,r,team,now,ctx=None,p=None):
-    selected=setting(c,'card_leagues',[]);canonical=selected_card_competition(r,p,ctx)
-    if canonical and canonical in selected:return True
-    league=r.get('league') or (ctx or {}).get('league')
-    # Retain custom exact league names, but never treat a qualified name as a
-    # generic league alias from another country.
-    custom=[v for v in selected if v not in CARD_COMPETITIONS]
-    if league and norm(league) in {norm(v) for v in custom}:return True
+    if card_scope_selected(c,r,p,ctx):return True
     if setting(c,'card_league_policy','')=='strict_allowlist':return False
     cache=c.execute("SELECT value FROM v4_runtime WHERE key='pulsescore_test'").fetchone()
     cuts=desk_cuts(r,dec(cache['value'],{}) if cache else {},now)
@@ -2307,6 +2358,8 @@ def deliver_radar(c,now,realtime=False):
                     c.execute("UPDATE v5_radar_notifications SET delivery='price_wait',delivery_error=? WHERE id=?",(gate['reason'],event['id']));c.commit();continue
                 if not gate['eligible']:
                     cuts=dict(cuts,quotes=[],reason='Cote et cut non vérifiés pour cette observation.')
+                shadow=card_half_target(r,d,now)
+                if shadow:saved['card_half_target']=shadow
                 message=radar_message(r,d,cuts,event['id'])
                 c.execute('UPDATE v5_radar_notifications SET data=? WHERE id=?',(enc(dict(saved,reading=d,message=message,cuts=cuts,result_target=radar_target(r,d,cuts),learning_snapshot=learning_snapshot(r,d,p,ctx,now,initial_confirmation=saved.get('initial_confirmation')))),event['id']));c.commit()
                 if radar_enabled(c):state,error,mid=notify(message);sent_attempts+=1
@@ -2392,6 +2445,7 @@ def daily_history(c,x,now,export=False):
             'counter':evidence.get('current'),'evidence_at':evidence.get('observed_at'),'evidence_state':evidence.get('state'),
             'result_delivery':(result or {}).get('notification'),'revisions':revisions,
             'reason':reading.get('reason'),'coherence_lines':(reading.get('coherence') or {}).get('lines',[]),
+            'card_half_study':card_half_status(c,rid) if radar and saved.get('card_half_target') else None,
             'message':saved.get('message'),'target_documented':valid_target})
     start=dt.datetime.combine(dt.date.fromisoformat(day),dt.time(),zone);end=start+dt.timedelta(days=1)
     breakdown=radar_breakdown(c,(iso(start.astimezone(UTC)),iso(end.astimezone(UTC))),market) if generation!='v4' else None
@@ -2455,6 +2509,37 @@ def radar_result_message(event,saved,previous,outcome,evidence):
     lines+=['','Suivi Packball · correction possible si le flux change.','Règlement du pari à vérifier chez le bookmaker.']
     return '\n'.join(lines)
 
+def card_half_target(r,d,now):
+    """Parallel outcome only. Never copy FT prices, targets or booking points."""
+    if d.get('market')!='cards' or r.get('state')!='LIVE' or r.get('minute_extra'):return None
+    minute=r.get('minute');at=date(r.get('collected_at'))
+    if not at or not num(minute) or not 0<minute<45 or not 0<=(now-at).total_seconds()<=100:return None
+    if minute+(now-at).total_seconds()/60>=45 or ((d.get('continuity') or {}).get('alert_clock_floor') or 0)>=45:return None
+    count=stat(r,'yellow_cards',d['team'])
+    if not num(count) or count!=int(count) or count<0 or count!=d.get('observed'):return None
+    return dict(radar_target(r,d,{'quotes':[]}),period='HT',mode='observation',
+                policy='extra_yellow_before_break_v1',sends_notifications=False)
+
+
+def card_half_status(c,rid):
+    row=c.execute('SELECT * FROM v6_card_ht_study WHERE radar_id=?',(rid,)).fetchone()
+    return dict(row,data=dec(row['data'])) if row else None
+
+
+def record_card_half(c,event,target,verdict,now):
+    """Isolated from the alert ledger and outbox, including on withdrawals."""
+    old=card_half_status(c,event['id'])
+    previous=old['outcome'] if old else 'pending'
+    data=old['data'] if old else {'target':target,'revisions':[]}
+    outcome,evidence=verdict if verdict else (previous,data.get('evidence',{}))
+    if (data.get('evidence',{}).get('sample_id') or 0)>(evidence.get('sample_id') or 0):return
+    if outcome=='pending' and now-date(event['created_at'])>dt.timedelta(hours=6):outcome='unknown'
+    if old and (previous==outcome or (previous=='unknown' and outcome=='pending')):return
+    data['evidence']=evidence
+    data['revisions'].append({'at':iso(now),'outcome':outcome,'evidence':evidence})
+    c.execute('INSERT OR REPLACE INTO v6_card_ht_study VALUES(?,?,?,?)',(event['id'],outcome,iso(now),enc(data)))
+
+
 def settle_radar_results(c,now):
     # Follow delivered alerts independently of today's matches and league filters.
     # Existing messages without an explicit frozen target are not reinterpreted.
@@ -2463,8 +2548,11 @@ def settle_radar_results(c,now):
         saved=dec(event['data'],{});target=saved.get('result_target')
         if not isinstance(target,dict) or target.get('market') not in DESK_MARKETS or target.get('period') not in ('HT','FT') or target.get('period')=='HT' and target.get('market')!='goals':continue
         verdict=radar_result_verdict(c,event,saved,now)
+        shadow=saved.get('card_half_target') if target['market']=='cards' and target['period']=='FT' else None
+        half_verdict=radar_result_verdict(c,event,dict(saved,result_target=shadow),now) if shadow else None
         with c:
             if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
+            if shadow:record_card_half(c,event,shadow,half_verdict,now)
             current=c.execute('SELECT * FROM v5_radar_results WHERE radar_id=?',(event['id'],)).fetchone()
             previous=current['outcome'] if current else 'pending'
             if verdict:outcome,evidence=verdict
@@ -2544,6 +2632,21 @@ def prospective_research(r,d,p,ctx,now):
     out['features']={'dangerous_attacks_per_minute':da,'fouls_per_minute':fouls,'yellow_cards':yellow,
                      'prematch_ft_sum':total,'prematch_ft_sum_scope':'Packball profile; localization not inferred from h/a',
                      'localized_yellow_per_match':historical_yellow,'score_gap':score[team]-score[other]}
+    # Same decision instant, all eligible windows, including non-alerts.
+    # No extrapolation of the full half's historical probability to time left.
+    if minute!=45:
+        context=out['features']
+        context.update(remaining_regulation_minutes=(45 if minute<45 else 90)-minute,
+                       score_state='goalless' if score[team]==score[other]==0 else
+                           'level' if score[team]==score[other] else 'leading' if score[team]>score[other] else 'trailing',
+                       goals_already_scored=score[team],half='first_half' if minute<45 else 'second_half')
+        if market=='goals':
+            win=((d.get('shot_quality') or {}).get('windows') or {}).get('10') or {}
+            def checked(name):
+                measure=win.get(name) or {}
+                return measure.get('value') if measure.get('usable') else None
+            shots=checked('shots');inside=checked('shots_inside')
+            context['inside_share_10m']=inside/shots if num(shots) and shots>0 and num(inside) and 0<=inside<=shots else None
     baseline=d.get('status')=='active'
     if market=='goals' and 57<=minute<=75:
         out['candidates']={'current_plus_da055':both(baseline,threshold(da,.55)),
@@ -2686,7 +2789,12 @@ def audit_presentation(value):
     """Read-time label repair, including historical alerts; originals remain traceable."""
     if isinstance(value,list):return [audit_presentation(x) for x in value]
     if not isinstance(value,dict):return value
-    out={k:audit_presentation(v) for k,v in value.items()}
+    # Raw evidence is not a formatted reading. Avoid copying very large proof
+    # maps or rewriting a provider's own window labels inside archived samples.
+    if value.get('schema')=='stratedge.decision-proofs.v1' or (
+        'current_results' in value and 'referenced_sample_ids' in value and 'samples' in value):
+        return value
+    out={k:audit_presentation(v) if isinstance(v,(list,dict)) else v for k,v in value.items()}
     if out.get('window') and isinstance(out.get('metrics'),dict):
         minutes=out['metrics'].get('comparison_window')
         if minutes in (5,10):
@@ -2893,16 +3001,25 @@ def replay_window(q,current,anchor,stat_key,team):
     result['status']='verified_delta' if not issues else 'not_verified'
     return result
 
+def proof_samples(c,ids):
+    """Read in rowid order, below SQLite variable limits. Preserve missing IDs."""
+    ordered=sorted(ids)
+    out={str(sid):None for sid in ordered}
+    for offset in range(0,len(ordered),400):
+        chunk=ordered[offset:offset+400]
+        placeholders=','.join('?' for _ in chunk)
+        for row in c.execute('SELECT * FROM samples WHERE id IN ('+placeholders+') ORDER BY id',chunk):
+            out[str(row['id'])]=dict(row,data=dec(row['data'],{}))
+    return out
+
+
 def export_decision_proofs(c,reviews):
     """Decision anchors are separate from result proofs and never analyst inputs."""
     ids=set();entries=[]
     for review in reviews:
         snapshot=review.get('known_at_signal') or {}
         ids.update(audit_sample_ids({k:snapshot.get(k) for k in ('live','reading','initial_confirmation')}))
-    samples={}
-    for sid in sorted(ids):
-        row=c.execute('SELECT * FROM samples WHERE id=?',(sid,)).fetchone()
-        samples[str(sid)]=dict(row,data=dec(row['data'],{})) if row else None
+    samples=proof_samples(c,ids)
     def raw_sample(sid):
         row=samples.get(str(sid))
         return dict(row['data'],sample_id=row['id'],received_at=row['received_at']) if row else None
@@ -2945,12 +3062,16 @@ def export_result_proofs(c,reviews,revisions,bounds=None):
     if bounds:sql+=' AND n.created_at>=? AND n.created_at<?'
     current=[dict(r,data=dec(r['data'],{})) for r in c.execute(sql,bounds or ())]
     collect(current)
-    samples={};missing=[]
-    for sid in sorted(ids):
-        row=c.execute('SELECT * FROM samples WHERE id=?',(sid,)).fetchone()
-        samples[str(sid)]=dict(row,data=dec(row['data'],{})) if row else None
-        if row is None:missing.append(sid)
-    return {'current_results':current,'samples':samples,'referenced_sample_ids':sorted(ids),
+    query="SELECT h.* FROM v6_card_ht_study h JOIN v5_radar_notifications n ON n.id=h.radar_id WHERE n.delivery='sent'"
+    if bounds:query+=' AND n.created_at>=? AND n.created_at<?'
+    studies=[dict(r,data=dec(r['data'])) for r in c.execute(query+' ORDER BY h.radar_id',bounds or ())]
+    collect(studies)
+    samples=proof_samples(c,ids)
+    missing=[int(k) for k,v in samples.items() if v is None]
+    return {'current_results':current,'card_half_study':{'rows':studies,'sends_notifications':False,
+            'scope':'Observation HT de la même alerte cartons FT ; ne pas additionner aux notifications.',
+            'counts':{outcome:sum(s['outcome']==outcome for s in studies) for outcome in ('observed','not_observed','pending','unknown')}},
+            'samples':samples,'referenced_sample_ids':sorted(ids),
             'unavailable_sample_ids':missing,'all_references_resolved':not missing,
             'note':'Captures originales utilisées par les verdicts courants et leurs révisions ; les captures absentes restent explicitement indisponibles. Les états terminaux ne sont pas forcément des évaluations LIVE.'}
 
@@ -2987,7 +3108,7 @@ def radar_breakdown(c,bounds,market='all'):
             'counting_controls':{name:{'total':sum(sum(g[name].values()) for g in groups.values()),'outcomes':{v:sum(g[name][v] for g in groups.values()) for v in ('observed','not_observed','unknown','pending')}} for name in ('outcomes','first_alert_control','first_team_alert_control')},
             'first_team_alert_control_rule':'Première notification envoyée par match, équipe, marché et période ; conserve les deux équipes.',
             'first_alert_control_rule':'Première notification envoyée par match, marché et période, toutes équipes et voies confondues.',
-            'note':'Notifications envoyées uniquement, verdict courant ; les matchs distincts ne garantissent pas l’indépendance des alertes. Anciens signaux V4 exclus. Les anciens libellés de prompt codés en dur ne prouvent pas le chargement du texte R6. Aucune rentabilité sans prix et mise.'}
+            'note':'Notifications envoyées uniquement, verdict courant ; les matchs distincts ne garantissent pas l’indépendance des alertes. Anciens signaux V4 exclus. La version proposée au téléchargement ne prouve pas la version effectivement utilisée par l’analyste. Aucune rentabilité sans prix et mise.'}
 
 
 def export_daily_review(c,day,now):

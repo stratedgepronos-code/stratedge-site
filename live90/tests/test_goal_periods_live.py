@@ -222,7 +222,7 @@ class HalfMomentum(unittest.TestCase):
  def test_export_tells_analyst_halves_not_intervals(self):
   self.prepare();out=V.export_analysis(self.c,self.now)
   self.assertIn('0,8 but marqué ET 0,8 encaissé',out['instructions'])
-  self.assertIn('25/10/2026',out['instructions']);self.assertIn('ne sont plus utilisées',out['instructions'])
+  self.assertIn('StratEdge_Prompt_Analyste_V6.md',out['instructions']);self.assertNotIn('PROMPT_ANALYSTE_V4.md',out['instructions']);self.assertIn('ne sont plus utilisées',out['instructions'])
   self.assertNotIn('tranche actuelle de 15 minutes',out['instructions'])
 
 if __name__=='__main__':unittest.main()
