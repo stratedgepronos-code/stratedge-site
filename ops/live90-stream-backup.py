@@ -97,7 +97,23 @@ def verify(archive, guard=None):
     return record
 
 
-def backup(database, archive, reserve=RESERVE, timeout=900, progress=None):
+class BoundedArchive:
+    """Reject writes above the real gzip budget, even on a single large row."""
+    def __init__(self, raw, limit):
+        self.raw = raw
+        self.remaining = limit
+
+    def write(self, data):
+        if len(data) > self.remaining:
+            raise OSError('Compressed archive exceeds disk budget; current engine preserved')
+        self.remaining -= len(data)
+        return self.raw.write(data)
+
+    def flush(self):
+        self.raw.flush()
+
+
+def backup(database, archive, reserve=RESERVE, timeout=900, progress=None, bounded=False):
     database, archive = Path(database).resolve(), Path(archive).absolute()
     if not database.is_file() or not archive.parent.is_dir() or archive.parent.is_symlink():
         raise ValueError('Source database and real destination directory required')
@@ -105,6 +121,14 @@ def backup(database, archive, reserve=RESERVE, timeout=900, progress=None):
     stage = archive.with_name(archive.name + '.partial')
     if any(p.exists() or p.is_symlink() for p in (archive, manifest, stage)):
         raise FileExistsError('Backup destination already exists; never overwritten')
+    # In bounded deployment mode keep the staging margin on top of the
+    # existing two GiB guard, including during decompression and verification.
+    if bounded:
+        reserve = max(RESERVE, reserve) + 256 * 1024**2
+        limit = shutil.disk_usage(archive.parent).free - reserve - CHUNK
+        if limit < 1024**3:
+            raise OSError('Insufficient streaming space; current engine preserved')
+        print('LIVE90_ARCHIVE_BUDGET max_bytes=%d reserve_bytes=%d' % (limit, reserve), flush=True)
     guard = Guard((database.parent, archive.parent), reserve, timeout)
     guard.check(True)
     started = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -126,7 +150,7 @@ def backup(database, archive, reserve=RESERVE, timeout=900, progress=None):
         # The first schema read fixes the snapshot. WAL writers keep collecting.
         source.set_progress_handler(lambda: (guard.check() or 0), 10000)
         fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'wb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', compresslevel=1, mtime=0) as out:
+        with os.fdopen(fd, 'wb') as raw, gzip.GzipFile(fileobj=BoundedArchive(raw, limit) if bounded else raw, mode='wb', compresslevel=3 if bounded else 1, mtime=0) as out:
             def emit(statement):
                 nonlocal sql_bytes
                 guard.check()
@@ -259,11 +283,12 @@ if __name__ == '__main__':
     parser.add_argument('command', choices=('backup', 'verify', 'restore'))
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path, nargs='?')
+    parser.add_argument('--bounded', action='store_true')
     args = parser.parse_args()
     if args.command in ('backup', 'restore') and args.destination is None:
         parser.error('destination required')
     if args.command == 'backup':
-        backup(args.source, args.destination)
+        backup(args.source, args.destination, bounded=args.bounded)
     elif args.command == 'verify':
         record = verify(args.source)
         print('LIVE90_ARCHIVE_OK compressed_bytes=' + str(record['archive_bytes']))

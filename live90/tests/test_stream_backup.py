@@ -82,6 +82,28 @@ class StreamBackupTests(unittest.TestCase):
             self.assertEqual(restored.execute('SELECT v FROM history').fetchone()[0], 'observed')
         self.assertEqual(self.writer.execute('SELECT count(*) FROM records').fetchone()[0], 4)
 
+    def test_bounded_archive_keeps_reserve_and_roundtrips(self):
+        from types import SimpleNamespace
+        free = 4 * 1024**3
+        with patch.object(B.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
+            self.assertEqual(self.make(bounded=True), B.verify(self.archive))
+        target = self.root/'restored.sqlite'
+        B.restore(self.archive, target, reserve=0)
+        with sqlite3.connect(target) as restored:
+            self.assertEqual(self.writer.execute('SELECT * FROM records').fetchall(), restored.execute('SELECT * FROM records').fetchall())
+
+    def test_bounded_archive_never_consumes_reserve_or_exceeds_cap(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+        with patch.object(B.shutil, 'disk_usage', return_value=SimpleNamespace(free=3 * 1024**3)):
+            with self.assertRaises(OSError): self.make(bounded=True)
+        self.assertFalse(self.archive.exists())
+        out=BytesIO()
+        writer=B.BoundedArchive(out,5)
+        writer.write(b'1234')
+        with self.assertRaises(OSError): writer.write(b'56')
+        self.assertEqual(out.getvalue(),b'1234')
+
     def test_corrupted_archive_refused_before_restore(self):
         self.make()
         self.archive.write_bytes(gzip.compress(b'BEGIN; COMMIT;'))

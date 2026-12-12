@@ -39,6 +39,11 @@ class BackupSpaceTests(unittest.TestCase):
         self.assertGreater(backup.required_space(size,True),3*1024**3)
         self.assertLess(backup.required_space(size,True),backup.required_space(size))
         self.assertGreater(backup.required_space(1024,True),3*1024**3)
+    def test_live_stream_only_can_use_measured_budget(self):
+        self.assertIsNone(backup.bounded_stream_budget(7*1024**3,False))
+        self.assertIsNone(backup.bounded_stream_budget(3*1024**3,True))
+        self.assertEqual(backup.bounded_stream_budget(7239655424,True),7239655424-2*1024**3-256*1024**2)
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name);self.folder=self.root/'snapshot';self.folder.mkdir()

@@ -87,6 +87,14 @@ def required_space(db_bytes, reserve_only=False):
     staging = max(1024**3, db_bytes // 5) + 256 * 1024**2 if reserve_only else db_bytes
     return staging + 2 * 1024**3
 
+def bounded_stream_budget(free, reserve_only):
+    # Only a streamed deployment can enforce an exact byte budget in place
+    # of the estimate. Never relax the preflight for an uncompressed copy.
+    if not reserve_only or free < required_space(0, True):
+        return None
+    return free - 2 * 1024**3 - 256 * 1024**2
+
+
 def main(db, reserve_only=False):
     backups = [p for p in ROOT.glob('stratedge-live90-v4.*/live90.sqlite') if p.is_file() and not p.is_symlink() and not p.parent.is_symlink()]
     print('LIVE90_SPACE free_bytes='+str(shutil.disk_usage(ROOT).free), 'db_bytes='+str(db.stat().st_size), flush=True)
@@ -113,6 +121,11 @@ def main(db, reserve_only=False):
     free = shutil.disk_usage(ROOT).free
     print('LIVE90_SPACE_AFTER free_bytes='+str(free), 'required_bytes='+str(required), flush=True)
     if free < required:
+        budget=bounded_stream_budget(free, reserve_only)
+        if budget is not None:
+            # A verified archive is still mandatory before the engine swap.
+            print('LIVE90_SPACE_MEASURE_STREAM max_archive_bytes='+str(budget),flush=True)
+            return
         archives=[p for p in ROOT.glob('stratedge-live90-v4.*/*') if p.name in ('live90.sql.gz','live90.sqlite.gz') and p.is_file() and not p.is_symlink()]
         print('LIVE90_COMPRESSED_BACKUPS count='+str(len(archives)), 'bytes='+str(sum(p.stat().st_size for p in archives)), 'preserved=true', flush=True)
         for p in sorted(archives, key=lambda p: (p.stat().st_mtime, str(p))):

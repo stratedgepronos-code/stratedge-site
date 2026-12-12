@@ -30,7 +30,7 @@ db_path=$(php -r 'require $argv[1]; echo config90()["SE90_DB"] ?? "/var/lib/stra
 backup_dir=$(mktemp -d /var/backups/stratedge-live90-v4.XXXXXX)
 cp -p "$target_dir/engine.py" "$backup_dir/engine.py"
 if [[ -f "$target_dir/live_v4.py" ]]; then cp -p "$target_dir/live_v4.py" "$backup_dir/live_v4.py"; fi
-python3 "$repo_root/ops/live90-stream-backup.py" backup "$db_path" "$backup_dir/live90.sql.gz"
+python3 "$repo_root/ops/live90-stream-backup.py" backup "$db_path" "$backup_dir/live90.sql.gz" --bounded
 was_active=0
 if systemctl is-active --quiet "$service_name"; then was_active=1; fi
 rollback(){
