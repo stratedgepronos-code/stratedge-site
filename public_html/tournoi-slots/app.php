@@ -21,6 +21,23 @@ dialog:not(#victory){max-width:min(92vw,620px);border:0;border-radius:22px;paddi
 @media(max-width:1150px){.shell{width:95%}.hero-copy{width:68%}#saveStatus{display:none}.legend{gap:12px}.top{gap:13px}.hero:before{background-size:auto 121%;background-position:right center}.hero:after{background:linear-gradient(90deg,#001d16 12%,#001d16c7 42%,transparent 72%)}#liveRole{padding-left:12px}.hero{min-height:216px}.hero-copy{padding:26px 3%}}
 @media(max-width:850px){.top{min-height:66px}.brand{font-size:26px}.brand svg{width:32px}#liveRole{display:none}.actions button span{display:none}.top button,summary{padding:8px;min-width:37px;min-height:37px}.menu button{padding:10px}.actions{gap:6px}.hero{margin-top:15px}.hero-copy{width:71%}.hero:before{background-size:auto 100%;background-position:right -80px center}#summary{gap:10px;font-size:13px}#summary span+span{padding-left:10px}.phase{font-size:11px}nav{gap:18px}nav button{font-size:14px}.controls #newTop{display:none}.tools{flex-wrap:wrap;gap:6px}.legend{font-size:14px}.views button{font-size:13px}.entry,.setup{flex-wrap:wrap}.setup>div{width:100%}#stats{grid-template-columns:1fr 1fr}.legend b{display:none}.entry select{max-width:150px}#addForm{min-width:260px}}
 @media(max-width:620px){.shell{width:calc(100% - 28px)}.top{gap:6px}.brand{font-size:23px}.brand svg{width:28px}.hero{border-radius:16px;min-height:218px}.hero:before{background-size:auto 83%;background-position:right -90px top 0}.hero:after{background:linear-gradient(0deg,#001d16 15%,transparent 66%),linear-gradient(90deg,#001d16 5%,#001d16e0 31%,transparent 82%)}.hero-copy{padding:20px 17px;width:100%}.titler{max-width:76%;margin:12px 0}h1{font-size:34px;text-wrap:pretty}#summary{font-size:12px;gap:8px}#summary svg{width:15px}#summary span+span{padding-left:8px}#champion{margin-top:14px}#champion button{font-size:13px;min-height:37px;padding:8px 13px}.bar{margin-top:5px;flex-wrap:wrap;gap:0}nav{width:100%;justify-content:space-between;gap:3px}nav button{gap:5px;padding:15px 1px;font-size:14px}.controls{display:contents}#undo{position:absolute;right:26px;margin-top:-95px;z-index:2;padding:6px}.legend{width:100%;margin-bottom:8px}.legend b{display:inline-block}.tools{padding:16px 0 12px}.views{margin-right:auto}#zoomers button{padding:6px}#wide{padding:5px;min-width:34px}.match .tile{width:42px;height:42px}.player{padding:10px 14px}.slot,.mult{font-size:16px}.bracket{gap:18px}#roster{grid-template-columns:1fr}.entry,.setup{gap:8px}#addForm{flex-basis:100%;order:3}#addForm button,.entry button,.setup button{padding:9px 12px}.entry select{flex:1;max-width:unset}.setup select,.setup button{width:100%}.team{padding:12px}.rankrow{grid-template-columns:20px 35px minmax(0,1fr) 78px;gap:7px;font-size:14px}.rankrow .tile{width:34px;height:34px}.rankrow .owner-tag{grid-column:3/4;grid-row:2}.rankrow b{grid-column:4;grid-row:1/3}.stat{padding:14px}.stat strong{font-size:32px}footer{font-size:11px}#stats{gap:9px}.top .actions{gap:4px}.top button,summary{min-width:32px;min-height:35px;padding:6px}}
+/* Le titre dispose de toute la largeur sur les cartes étroites. */
+.match{container-type:inline-size}
+.player .slot{word-break:normal;hyphens:none;text-wrap:balance}
+.player .slot::first-letter{text-transform:uppercase}
+@container (max-width:380px){
+ .match .player:has(.owner-tag){
+  display:grid;grid-template-columns:34px minmax(0,1fr) auto;
+  grid-template-areas:"title title title" "art owner score";
+  gap:7px 9px;padding:10px 12px 11px
+ }
+ .player:has(.owner-tag) :is(.name,.name-text){display:contents}
+ .player:has(.owner-tag) .slot{grid-area:title;font-size:16px;line-height:1.23;letter-spacing:-.35px}
+ .match .player:has(.owner-tag) .tile{grid-area:art;width:34px;height:34px;border-radius:8px}
+ .player .owner-tag{grid-area:owner;font-size:13px}
+ .player:has(.owner-tag) .score-wrap{grid-area:score;justify-self:end}
+ .player .score-wrap input{width:82px;min-height:34px;padding:5px 8px;font-size:16px}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media(min-width:1050px){.hero:before{background-size:auto 131%;background-position:right center}.hero:after{background:linear-gradient(90deg,#001d16 0%,#001d16f2 26%,#001d16a1 43%,transparent 67%)}}
 @media(min-width:1500px){.hero:before{background-size:82% auto;background-position:right center}}
